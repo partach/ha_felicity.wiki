@@ -23,7 +23,7 @@ Letters are in the type indication like  T-REX-**10**K**H**P**3**G01
 
 ## Features
 - No need for any yaml configuration.
-- Includes support for dynamic load/offload to grid (see [Energy Management Basics](Energy-Management-Basics))
+- Includes support for dynamic load/offload to grid (see [Energy and Power Management](Energy-and-power-management))
 - Serial and TCP Modbus support, USB/Serial port selection via dropdown
 - Customizable communication settings (See wiki)
 - Customizable registers (basic, basic plus, full). No need to clutter your entities with unwanted registers
