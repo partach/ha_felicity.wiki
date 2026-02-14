@@ -6,8 +6,6 @@ Power management on TREX25 and TREX50 inverters requires different register hand
 
 ⚠️ **Status**: Implementation details are still being determined. Initial testing suggests Economic Rule 1 Power register may not have the expected effect.
 
-![TREX25/50 Power Management](images/slide-14.jpg)
-
 ## Known Issues
 
 ### Economic Rule 1 Ineffectiveness
@@ -15,6 +13,7 @@ Power management on TREX25 and TREX50 inverters requires different register hand
 The standard `Eco_rule_1_Power` register approach used in TREX10 appears to have no effect on TREX25/50 models:
 
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power level ± 1kW per cycle → No observable effect?
 ```
 
@@ -22,7 +21,8 @@ Eco_rule_1_Power level ± 1kW per cycle → No observable effect?
 
 Initial investigation suggests power management may need to use Peak Shaving registers instead:
 
-```
+```'
+On state change the integration writes the following register:
 Peak shaving power level ± 1kW per cycle?
 ```
 
@@ -38,16 +38,19 @@ However, this requires confirmation and testing.
 
 **Option 1** - Economic Rule (may not work):
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power = Current_Power - 1 kW
 ```
 
 **Option 2** - Peak Shaving (to be tested):
 ```
+On state change the integration writes the following register:
 Peak_shaving_power = Current_Power - 1 kW
 ```
 
 **Option 3** - Both registers (to be tested):
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power = Current_Power - 1 kW
 Peak_shaving_power = Current_Power - 1 kW
 ```
@@ -60,16 +63,19 @@ Peak_shaving_power = Current_Power - 1 kW
 
 **Option 1** - Economic Rule (may not work):
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power = Current_Power + 1 kW
 ```
 
 **Option 2** - Peak Shaving (to be tested):
 ```
+On state change the integration writes the following register:
 Peak_shaving_power = Current_Power + 1 kW
 ```
 
 **Option 3** - Both registers (to be tested):
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power = Current_Power + 1 kW
 Peak_shaving_power = Current_Power + 1 kW
 ```
