@@ -1,185 +1,141 @@
-# TREX25/50 Power Management
+# Power Management Basics
 
 ## Overview
 
-Power management on TREX25 and TREX50 inverters requires different register handling compared to TREX10.
+The HA_Felicity integration includes power management to prevent electrical overload by monitoring and controlling the current on all three phases of the electrical system.
 
-⚠️ **Status**: Implementation details are still being determined. Initial testing suggests Economic Rule 1 Power register may not have the expected effect.
+![Power Management Basics I](images/slide-11.jpg)
 
-![TREX25/50 Power Management](images/slide-14.jpg)
+## Operating Principle
 
-## Known Issues
+### Real-Time Monitoring
 
-### Economic Rule 1 Ineffectiveness
+The system continuously monitors electrical current across all three phases via TREX inverter registers.
 
-The standard `Eco_rule_1_Power` register approach used in TREX10 appears to have no effect on TREX25/50 models:
+### Automatic Power Limiting
+
+When any phase exceeds the configured maximum amperage:
+1. System detects the overload condition
+2. Power is automatically reduced in 1 kW steps per cycle
+3. Reduction continues until all phases are within safe limits
+4. Power is gradually restored when demand decreases
+
+## Power Management Algorithm
+
+### Safe State
+- **Condition**: All three phases are below the maximum amperage threshold
+- **Behavior**: System operates at user-configured default power level
+- **Status**: Normal operation
+
+### Overload Detection
+- **Trigger**: Any single phase exceeds the Max Amperage setting
+- **Response**: Immediate power reduction initiated
+
+### Power Reduction
+- **Action**: Power level decreased by 1 kW per cycle
+- **Frequency**: Continues each cycle until safe levels are restored
+- **Protection**: Prevents circuit breaker trips and electrical system damage
+
+### Power Restoration
+- **Condition**: Current demand decreases after scale-back
+- **Action**: Power level increased by 1 kW per cycle
+- **Limit**: Restoration continues until user-configured desired power level is reached
+- **Purpose**: Maximizes system utilization while maintaining safety
+
+![Power Management Basics II](images/slide-12.jpg)
+
+## Configuration Settings
+
+The integration uses two primary settings for power management:
+
+### 1. Power Level
+
+**Description**: Maximum charge/discharge power setting for the system
+
+**Function**: 
+- Sets the target power level for normal operation
+- Acts as the upper limit for power restoration
+- Controls how fast energy flows to/from the battery
+
+**Usage**:
+- Used during both charging and discharging operations
+- Reference point for power scaling algorithms
+- Default operating point when no overload is detected
+
+### 2. Max Amperage
+
+**Description**: Maximum allowable current for any single phase
+
+**Function**:
+- Threshold for triggering power reduction
+- Protection limit for electrical installation
+- Prevents overloading individual phases
+
+**Behavior**:
+- Continuously compared against real-time phase currents
+- When exceeded, initiates power reduction cycle
+- Reduction continues until all phases are within tolerance
+
+**Safety**:
+- Prevents electrical system damage
+- Protects against circuit breaker trips
+- Ensures balanced load across phases
+
+## Power Scaling Logic
 
 ```
-Eco_rule_1_Power level ± 1kW per cycle → No observable effect?
+State: Safe
+├─ All phases < Max Amperage
+├─ Power = User configured level
+└─ Monitor continuously
+
+State: Overload Detected
+├─ Any phase >= Max Amperage
+├─ Trigger: Power reduction
+└─ Transition to: Reducing Power
+
+State: Reducing Power
+├─ Power level -= 1 kW per cycle
+├─ Check: All phases < Max Amperage?
+│   ├─ Yes → Transition to: Safe (Monitoring for restoration)
+│   └─ No → Continue reducing
+└─ Minimum limit check
+
+State: Restoring Power
+├─ Demand decreased
+├─ Power level += 1 kW per cycle
+├─ Check: Power < User configured level?
+│   ├─ Yes → Continue restoring
+│   └─ No → Transition to: Safe (at target level)
+└─ Monitor for new overload
 ```
 
-### Proposed Alternative: Peak Shaving
+## Benefits
 
-Initial investigation suggests power management may need to use Peak Shaving registers instead:
+### Safety
+- Prevents electrical system overload
+- Automatic protection without manual intervention
+- Works independently for each phase
 
-```
-Peak shaving power level ± 1kW per cycle?
-```
+### Optimization
+- Maximizes available power usage
+- Automatically adapts to changing demand
+- Gradual restoration prevents oscillation
 
-However, this requires confirmation and testing.
+### Flexibility
+- User-configurable thresholds
+- Works with different electrical installations
+- Compatible with varying load patterns
 
-## Proposed Implementation
+## Implementation Details
 
-### Decrease Power
+Implementation varies by inverter model:
 
-**Trigger**: Any phase current exceeds Max Amperage threshold
-
-**Proposed Actions** (requires testing):
-
-**Option 1** - Economic Rule (may not work):
-```
-Eco_rule_1_Power = Current_Power - 1 kW
-```
-
-**Option 2** - Peak Shaving (to be tested):
-```
-Peak_shaving_power = Current_Power - 1 kW
-```
-
-**Option 3** - Both registers (to be tested):
-```
-Eco_rule_1_Power = Current_Power - 1 kW
-Peak_shaving_power = Current_Power - 1 kW
-```
-
-### Increase Power
-
-**Trigger**: System has scaled back power, and current demand decreases
-
-**Proposed Actions** (requires testing):
-
-**Option 1** - Economic Rule (may not work):
-```
-Eco_rule_1_Power = Current_Power + 1 kW
-```
-
-**Option 2** - Peak Shaving (to be tested):
-```
-Peak_shaving_power = Current_Power + 1 kW
-```
-
-**Option 3** - Both registers (to be tested):
-```
-Eco_rule_1_Power = Current_Power + 1 kW
-Peak_shaving_power = Current_Power + 1 kW
-```
-
-**Limit**: Continue until level reaches user-configured desired level in integration
-
-## Open Questions
-
-### Register Functionality
-
-1. **Economic Rule Power Register**
-   - Does `Eco_rule_1_Power` have any effect on TREX25/50?
-   - If not, what is its actual function on these models?
-   - Is it model-specific or firmware-specific?
-
-2. **Peak Shaving**
-   - Is Peak Shaving the correct approach for power management?
-   - What is the exact register name/address for peak shaving power?
-   - Does Peak Shaving need to be enabled separately?
-   - Can it work in conjunction with Economic Rules?
-
-3. **Mode Dependencies**
-   - Does power management register choice depend on:
-     - Current energy management mode (From_Grid/To_Grid/Off)?
-     - Peak Shaving enable state?
-     - Operating Mode setting?
-
-### Charging vs Discharging
-
-Different registers may be needed for different operations:
-
-**Questions**:
-- Are separate registers used for charging and discharging power limits?
-- Does the register choice change based on current power flow direction?
-- Are there asymmetric power limits (different max charge vs discharge)?
-
-### Register Discovery
-
-**Required Actions**:
-1. Map all available power-related registers on TREX25/50
-2. Test each register's effect on actual power flow
-3. Document dependencies between registers
-4. Identify mode-specific register behavior
-
-## Testing Plan
-
-To determine the correct implementation:
-
-### Phase 1: Register Identification
-1. List all power-related registers in TREX25/50
-2. Document register addresses and data types
-3. Map register names to MODBUS addresses
-
-### Phase 2: Functional Testing
-1. Test `Eco_rule_1_Power` register changes:
-   - During charging
-   - During discharging
-   - With different operating modes
-2. Test Peak Shaving registers:
-   - Identify correct register name/address
-   - Test power limit changes
-   - Verify effect on actual power flow
-3. Test combined approaches:
-   - Both registers updated simultaneously
-   - Different combinations of register settings
-
-### Phase 3: State Testing
-1. Test with different energy management modes:
-   - Off mode
-   - From_Grid mode
-   - To_Grid mode
-2. Test with different operating modes
-3. Test with Peak Shaving enabled/disabled
-
-### Phase 4: Validation
-1. Verify power reduction actually occurs
-2. Verify power restoration works correctly
-3. Verify phase current monitoring accuracy
-4. Test edge cases and transitions
-
-## Temporary Implementation
-
-Until the correct registers are identified:
-
-**Option A**: Disable power management for TREX25/50
-- Safe but loses functionality
-- Users must manually prevent overload
-
-**Option B**: Attempt Economic Rule approach
-- May have no effect
-- Document ineffectiveness
-- Prepare users for limited functionality
-
-**Option C**: Hybrid approach
-- Use Economic Rule + Peak Shaving
-- Monitor for effectiveness
-- Adjust based on results
+- [TREX10 Power Management](TREX10-Power-Management)
+- [TREX25/50 Power Management](TREX25-50-Power-Management)
 
 ## Related Pages
 
-- [Power Management Basics](Power-Management-Basics)
+- [Energy Management Basics](Energy-Management-Basics)
 - [TREX10 Power Management](TREX10-Power-Management)
-- [TREX25/50 Energy Management](TREX25-50-Energy-Management)
-
-## Contribution
-
-If you have experience with TREX25/50 power management registers, please contribute:
-- Register names and addresses
-- Successful configurations
-- Test results
-- Implementation examples
-
-This documentation will be updated as testing progresses.
+- [TREX25/50 Power Management](TREX25-50-Power-Management)
