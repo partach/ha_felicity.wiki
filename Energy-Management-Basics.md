@@ -43,8 +43,6 @@ The integration supports three modes for energy management:
   - PV energy operates normally
   - Maximizes revenue during expensive electricity periods
 
-![Energy Management Basics II](images/slide-03.jpg)
-
 ## Configuration Settings
 
 The integration uses the following configurable parameters:
