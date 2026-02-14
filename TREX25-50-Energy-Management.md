@@ -10,20 +10,19 @@ This page documents energy management for TREX25 and TREX50 inverters.
 
 Economic Rule 1 is expected to be used for parameter management, but additional register settings beyond those used in TREX10 are required to enable proper charging and discharging functionality.
 
-![TREX25/50 Off Mode](images/slide-08.jpg)
 
 ## Operating Mode: Off
 
 When the integration mode is set to **Off**:
 
 ```
+On state change the integration writes the following register:
 Eco_rule_1_grid_charge_enable = 0
 ```
 
 ### Open Questions
 - Are additional registers needed to fully disable energy management?
 
-![TREX25/50 Charging Mode](images/slide-09.jpg)
 
 ## Operating Mode: From_Grid (Charging)
 
@@ -39,6 +38,7 @@ The From_Grid mode operates with two states: **Idle** and **Charging**
 
 **On state change** (from charging to idle):
 ```
+On state change the integration writes the following register:
 Eco_rule_1_grid_charge_enable = 0 (Disabled)
 ```
 
@@ -49,6 +49,7 @@ Eco_rule_1_grid_charge_enable = 0 (Disabled)
 **On state change** (from idle to charging):
 
 ```
+On state change the integration writes the following registers:
 Eco_rule_1_grid_charge_enable = 1 (Enabled)
 Eco_rule_1_Voltage = Voltage Level (Max voltage of battery)
 Eco_rule_1_Power = Power Level (Max grid power?)
@@ -71,7 +72,6 @@ The following aspects require further investigation:
    - Does `Eco_rule_1_Power` control max grid power or battery power?
    - Are separate registers needed for grid vs battery power limits?
 
-![TREX25/50 Discharging Mode](images/slide-10.jpg)
 
 ## Operating Mode: To_Grid (Discharging)
 
@@ -87,6 +87,7 @@ The To_Grid mode operates with two states: **Idle** and **Discharging**
 
 **On state change** (from discharging to idle):
 ```
+On state change the integration writes the following register:
 Eco_rule_1_grid_charge_enable = 0 (Disabled)
 ```
 
@@ -97,6 +98,7 @@ Eco_rule_1_grid_charge_enable = 0 (Disabled)
 **On state change** (from idle to discharging):
 
 ```
+On state change the integration writes the following registers:
 Eco_rule_1_grid_charge_enable = ? (Unknown setting)
 Eco_rule_1_Voltage = Voltage Level (Min voltage of battery)
 Eco_rule_1_Power = Power Level (Max discharge of battery?)
