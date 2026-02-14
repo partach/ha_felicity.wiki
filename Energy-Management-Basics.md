@@ -76,8 +76,6 @@ The integration uses the following configurable parameters:
 - Current operating mode selection (Off, From_Grid, To_Grid)
 - Can be changed dynamically based on conditions
 
-![Energy Management Basics III](images/slide-04.jpg)
-
 ## Economic Rule Set Integration
 
 ### Rule Set Management
