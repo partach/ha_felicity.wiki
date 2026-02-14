@@ -4,8 +4,6 @@
 
 Power management on TREX10 inverters is implemented through direct manipulation of the Economic Rule 1 Power register.
 
-![TREX10 Power Management](images/slide-13.jpg)
-
 ## Register Control
 
 The TREX10 uses a single register for power management control:
@@ -28,6 +26,7 @@ The TREX10 uses a single register for power management control:
 
 **Action**:
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power = Current_Power - 1 kW
 ```
 
@@ -44,6 +43,7 @@ Eco_rule_1_Power = Current_Power - 1 kW
 
 **Action**:
 ```
+On state change the integration writes the following register:
 Eco_rule_1_Power = Current_Power + 1 kW
 ```
 
