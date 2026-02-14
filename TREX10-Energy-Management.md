@@ -10,19 +10,16 @@ This page documents the specific register settings and state transitions for ene
 
 When Operating Mode is set to "General Mode", the integration cannot perform active power or energy management.
 
-![TREX10 Off Mode](images/slide-05.jpg)
-
 ## Operating Mode: Off
 
 When the integration mode is set to **Off**:
 
 ```
+On state change the integration write the following register:
 Eco_rule_1_enable = disabled
 ```
 
 No active energy management occurs in this mode.
-
-![TREX10 Charging Mode](images/slide-06.jpg)
 
 ## Operating Mode: From_Grid (Charging)
 
@@ -32,10 +29,11 @@ The From_Grid mode operates with two states: **Idle** and **Charging**
 
 ### Idle State
 
-**Condition**: Current Price is above Threshold
+**Condition**: Current Price is above Threshold (deemed too expensive)
 
 **On state change** (from charging to idle):
 ```
+On state change the integration write the following register:
 Eco_rule_1_enable = disabled
 ```
 
@@ -46,6 +44,7 @@ Eco_rule_1_enable = disabled
 **On state change** (from idle to charging):
 
 ```
+On state change the integration write the following registers:
 Eco_rule_1_Enable = charge
 Eco_rule_1_Voltage = Voltage Level (Max battery voltage level)
 Eco_rule_1_Power = Power Level (Max grid charge level)
@@ -64,8 +63,6 @@ Eco_rule_Stop Date = Today
 | `Eco_rule_1_SOC` | Target State of Charge limit | Percentage (%) |
 | `Eco_rule_Start Date` | Rule activation date | Date (today) |
 | `Eco_rule_Stop Date` | Rule deactivation date | Date (today) |
-
-![TREX10 Discharging Mode](images/slide-07.jpg)
 
 ## Operating Mode: To_Grid (Discharging)
 
