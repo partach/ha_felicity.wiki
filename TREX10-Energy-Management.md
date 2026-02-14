@@ -15,7 +15,7 @@ When Operating Mode is set to "General Mode", the integration cannot perform act
 When the integration mode is set to **Off**:
 
 ```
-On state change the integration write the following register:
+On state change the integration writes the following register:
 Eco_rule_1_enable = disabled
 ```
 
@@ -33,7 +33,7 @@ The From_Grid mode operates with two states: **Idle** and **Charging**
 
 **On state change** (from charging to idle):
 ```
-On state change the integration write the following register:
+On state change the integration writes the following register:
 Eco_rule_1_enable = disabled
 ```
 
@@ -44,7 +44,7 @@ Eco_rule_1_enable = disabled
 **On state change** (from idle to charging):
 
 ```
-On state change the integration write the following registers:
+On state change the integration writes the following registers:
 Eco_rule_1_Enable = charge
 Eco_rule_1_Voltage = Voltage Level (Max battery voltage level)
 Eco_rule_1_Power = Power Level (Max grid charge level)
@@ -86,6 +86,7 @@ Eco_rule_1_enable = disabled
 **On state change** (from idle to discharging):
 
 ```
+On state change the integration writes the following registers:
 Eco_rule_1_Enable = discharge
 Eco_rule_1_Voltage = Voltage Level (Min battery voltage level)
 Eco_rule_1_Power = Power Level (Max battery discharge level)
