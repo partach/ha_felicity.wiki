@@ -4,7 +4,6 @@
 
 The HA_Felicity integration includes power management to prevent electrical overload by monitoring and controlling the current on all three phases of the electrical system.
 
-![Power Management Basics I](images/slide-11.jpg)
 
 ## Operating Principle
 
@@ -41,8 +40,6 @@ When any phase exceeds the configured maximum amperage:
 - **Action**: Power level increased by 1 kW per cycle
 - **Limit**: Restoration continues until user-configured desired power level is reached
 - **Purpose**: Maximizes system utilization while maintaining safety
-
-![Power Management Basics II](images/slide-12.jpg)
 
 ## Configuration Settings
 
