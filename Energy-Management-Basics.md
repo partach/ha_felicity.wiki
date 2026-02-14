@@ -4,7 +4,7 @@
 
 The HA_Felicity integration implements a simple energy management algorithm that optimizes battery charging and discharging based on real-time electricity prices.
 
-![Energy Management Basics I](images/slide-02.jpg)
+<img width="146" height="236" alt="image" src="https://github.com/user-attachments/assets/bd7b13f6-a4a9-4403-b503-17d011f73232" />
 
 ## Price-Based Control System
 
