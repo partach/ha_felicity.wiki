@@ -1,151 +1,164 @@
-# TREX25/50 Energy Management
+# TREX-25/50K Energy Management
 
-## Overview
+Register-level details for the TREX-25K and TREX-50K inverter models. For algorithm overview, see [Energy Management Basics](Energy-Management-Basics).
 
-This page documents energy management for TREX25 and TREX50 inverters. 
+## Operating Mode
 
-⚠️ **Status**: Implementation details are still being determined. The TREX25/50 models require different register configurations compared to TREX10.
+The TREX-25/50K uses a different mode system than the TREX-5/10K:
 
-## Known Differences
+| Register | Address | Values |
+|---|---|---|
+| `system_mode` | 8516 | 0 = Selling Mode, 1 = Zero Export To Load, 2 = Zero Export To CT |
+| `zero_export_to_load_sell_enable` | 8517 | 0/1 |
+| `zero_export_to_ct_sell_enable` | 8518 | 0/1 |
+| `zero_export_mode_selection` | 8523 | Mode selection |
 
-Economic Rule 1 is expected to be used for parameter management, but additional register settings beyond those used in TREX10 are required to enable proper charging and discharging functionality.
+The EMS reads these registers to determine the current operating mode. The user configures the mode via the inverter panel or app.
 
+## Economic Rule 1 Registers
 
-## Operating Mode: Off
+The TREX-25/50K uses **separate enable registers** for charge and discharge, unlike the TREX-5/10K's single `econ_rule_1_enable` register:
 
-When the integration mode is set to **Off**:
+| Register | Address | Range | Unit | Description |
+|---|---|---|---|---|
+| `econ_rule_1_grid_charge_enable` | 8713 | 0 / 1 | — | Enable grid charging |
+| `econ_rule_1_gen_charge_enable` | 8714 | 0 / 1 | — | Enable generator charging |
+| `econ_rule_1_sell_enable` | 8703 | 0 / 1 | — | Enable grid selling (discharge) |
+| `econ_rule_1_start_time` | 8715 | 00:00-23:59 | HH:MM | Rule 1 time window start |
+| `econ_rule_1_stop_time` | 8716 | 00:00-23:59 | HH:MM | Rule 1 time window end |
+| `econ_rule_1_voltage` | 8717 | 48-500 | V | Charge voltage setpoint (wider range for LV/HV) |
+| `econ_rule_1_soc` | 8718 | 0-100 | % | SOC target |
+| `econ_rule_1_power` | 8719 | 0-25/50 | **kW** | Charge/discharge power limit |
+
+### Key Differences from TREX-5/10K
+
+1. **Split enable registers**: Instead of `econ_rule_1_enable` with values 0/1/2, the TREX-25/50K uses separate `grid_charge_enable` and `sell_enable` registers
+2. **Power in kilowatts**: Register 8719 uses kW, not watts. The coordinator divides by 1000 before writing (e.g., 5000W becomes 5)
+3. **Wider voltage range**: 48-500V to cover both low-voltage and high-voltage battery configurations
+4. **No date registers**: The TREX-25/50K does not use start/stop date registers
+5. **Peak shaving registers**: Additional registers for grid peak shaving control
+
+## Peak Shaving Registers
+
+The TREX-25/50K has peak shaving registers that the EMS uses as part of state transitions:
+
+| Register | Address | Range | Unit | Description |
+|---|---|---|---|---|
+| `grid_peak_shaving_enable` | 8520 | 0 / 1 | — | Enable peak shaving |
+| `grid_peak_shaving_power` | 8521 | 0-25/50 | kW | Peak shaving power limit |
+
+These are used internally by the state transition logic (see below) and are not directly configurable by the user through the EMS.
+
+## State Transitions
+
+The TREX-25/50K requires multi-register writes for each state change. The coordinator's `_handle_econ_rule_1_enable` translates the simple 0/1/2 state into the correct register combination:
+
+### Charging (enable=1)
+
+| Register | Value | Purpose |
+|---|---|---|
+| `grid_peak_shaving_enable` | 1 | Enable peak shaving during charge |
+| `econ_rule_1_sell_enable` | 0 | Disable selling while charging |
+| `econ_rule_1_grid_charge_enable` | 1 | Enable grid charging |
+
+Additional registers written by `_transition_to_state`:
+
+| Register | Value |
+|---|---|
+| `econ_rule_1_voltage` | `voltage_level` (default 58V, HV systems use 300-448V) |
+| `econ_rule_1_soc` | `battery_charge_max_level` (default 100%) |
+| `econ_rule_1_power` | `safe_max_power` in kW |
+
+### Discharging (enable=2)
+
+| Register | Value | Purpose |
+|---|---|---|
+| `grid_peak_shaving_enable` | 0 | Disable peak shaving (interferes with selling) |
+| `econ_rule_1_sell_enable` | 1 | Enable selling |
+| `econ_rule_1_grid_charge_enable` | 0 | Disable grid charging |
+| `grid_peak_shaving_power` | 0 | Clear peak shaving power |
+
+Additional registers:
+
+| Register | Value |
+|---|---|
+| `econ_rule_1_voltage` | `discharge_min_voltage` (default 50V, HV: 300-448V) |
+| `econ_rule_1_soc` | `reserve_target_pct` (auto) or `battery_discharge_min_level` (manual) |
+| `econ_rule_1_power` | `safe_max_power` in kW |
+
+### Idle (enable=0)
+
+| Register | Value | Purpose |
+|---|---|---|
+| `grid_peak_shaving_enable` | 1 | Re-enable peak shaving |
+| `econ_rule_1_sell_enable` | 1 | Re-enable selling |
+| `econ_rule_1_grid_charge_enable` | 0 | Disable grid charging |
+| `grid_peak_shaving_power` | 0 | Clear peak shaving power |
+
+## Battery SOC Reading
+
+The TREX-25/50K supports dual battery banks:
+
+| Register | Description |
+|---|---|
+| `bat1_soc` | Battery bank 1 SOC (0-100%) |
+| `bat2_soc` | Battery bank 2 SOC (0-100%) |
+
+The integration uses the **minimum** of both banks as the effective SOC. This is the conservative approach — the schedule plans around the weakest bank. If only one bank is connected, the other register is ignored (bat2_soc = 0 means only bat1 is used).
+
+## Battery Voltage Reading
+
+| Register | Description |
+|---|---|
+| `bat1_voltage` | Battery bank 1 voltage |
+| `bat2_voltage` | Battery bank 2 voltage |
+
+The integration prefers `bat1_voltage` if valid (>10V), falls back to `bat2_voltage`. Values below 10V are treated as invalid.
+
+## Inverter Max Power Cap
+
+| Model | Max Power |
+|---|---|
+| TREX-25 | 25 kW |
+| TREX-50 | 50 kW |
+
+The algorithm caps grid charge power when PV is active:
 
 ```
-On state change the integration writes the following register:
-Eco_rule_1_grid_charge_enable = 0
+grid_kw = min(safe_power_kw, inverter_max_power_kw - pv_kw)
 ```
 
-### Open Questions
-- Are additional registers needed to fully disable energy management?
+## Grid Power Reading
 
+| Register | Address | Unit | Description |
+|---|---|---|---|
+| `total_grid_power` | 4500 | kW (×10 scaling) | Total grid power (primary) |
+| `phase_a_ct_active_power` | — | kW | Phase A active power (fallback) |
+| `phase_b_ct_active_power` | — | kW | Phase B active power (fallback) |
+| `phase_c_ct_active_power` | — | kW | Phase C active power (fallback) |
 
-## Operating Mode: From_Grid (Charging)
+The integration prefers `total_grid_power`. If unavailable, it sums the three phase CT readings. The value is multiplied by 1000 to convert to watts for internal use.
 
-⚠️ **Note**: Peak Shaving may need to be enabled for charging functionality
+## Generator-Port Solar Workaround
 
-### State Machine
+Some TREX-25/50K installations use micro-inverters connected to the generator port. In this configuration:
 
-The From_Grid mode operates with two states: **Idle** and **Charging**
+- Standard PV registers read 0
+- The integration falls back to `generator_day_cost_energy` for production data
+- Both backend and frontend handle this scenario
 
-### Idle State
+## First Register Address
 
-**Condition**: Current Price is above Threshold
+The TREX-25/50K polling starts at register address **4357**.
 
-**On state change** (from charging to idle):
-```
-On state change the integration writes the following register:
-Eco_rule_1_grid_charge_enable = 0 (Disabled)
-```
+## Register Data Types
 
-### Charging State
+The TREX-25/50K uses different scaling than the TREX-5/10K for several registers:
 
-**Condition**: Current Price is below Threshold
+| Index | Scaling | Used For |
+|---|---|---|
+| 1 | ÷10 | Voltage, power (kW) |
+| 8 | signed, ÷10 | CT currents |
+| 9 | signed, ÷100 | Grid power (kW) |
 
-**On state change** (from idle to charging):
-
-```
-On state change the integration writes the following registers:
-Eco_rule_1_grid_charge_enable = 1 (Enabled)
-Eco_rule_1_Voltage = Voltage Level (Max voltage of battery)
-Eco_rule_1_Power = Power Level (Max grid power?)
-Eco_rule_1_SOC = Battery Charge Max Level (Max %)
-```
-
-### Open Questions
-
-The following aspects require further investigation:
-
-1. **Peak Shaving Requirement**
-   - Is Peak Shaving mode required for grid charging to work?
-   - How does Peak Shaving interact with Economic Rule 1?
-
-2. **Additional Register Settings**
-   - What other registers must be configured?
-   - Are there mode-specific registers beyond those in TREX10?
-
-3. **Power Register Function**
-   - Does `Eco_rule_1_Power` control max grid power or battery power?
-   - Are separate registers needed for grid vs battery power limits?
-
-
-## Operating Mode: To_Grid (Discharging)
-
-⚠️ **Note**: Peak Shaving may need to be enabled for discharging functionality
-
-### State Machine
-
-The To_Grid mode operates with two states: **Idle** and **Discharging**
-
-### Idle State
-
-**Condition**: Current Price is below Threshold
-
-**On state change** (from discharging to idle):
-```
-On state change the integration writes the following register:
-Eco_rule_1_grid_charge_enable = 0 (Disabled)
-```
-
-### Discharging State
-
-**Condition**: Current Price is above Threshold
-
-**On state change** (from idle to discharging):
-
-```
-On state change the integration writes the following registers:
-Eco_rule_1_grid_charge_enable = ? (Unknown setting)
-Eco_rule_1_Voltage = Voltage Level (Min voltage of battery)
-Eco_rule_1_Power = Power Level (Max discharge of battery?)
-Eco_rule_1_SOC = Battery Discharge Min Level (Min %)?
-```
-
-### Open Questions
-
-The following aspects require further investigation:
-
-1. **Grid Charge Enable Setting**
-   - What value should `Eco_rule_1_grid_charge_enable` be set to for discharging?
-   - Is a different register needed to enable grid discharge?
-
-2. **Peak Shaving Requirement**
-   - Is Peak Shaving mode required for grid discharging to work?
-   - How does it interact with discharge parameters?
-
-3. **Additional Register Settings**
-   - What other registers must be configured for discharge mode?
-   - Are there discharge-specific registers not present in TREX10?
-
-4. **Power and SOC Configuration**
-   - Confirmation needed on Power register function
-   - Confirmation needed on SOC parameter naming/function
-
-## Known Registers (Preliminary)
-
-| Register | Purpose | Value Type | Status |
-|----------|---------|------------|--------|
-| `Eco_rule_1_grid_charge_enable` | Enable/disable grid charging | 0/1 | Partially confirmed |
-| `Eco_rule_1_Voltage` | Battery voltage limit | Voltage (V) | Assumed similar to TREX10 |
-| `Eco_rule_1_Power` | Power limit | Power (kW) | Function unclear |
-| `Eco_rule_1_SOC` | State of Charge limit | Percentage (%) | Assumed similar to TREX10 |
-
-## Implementation Status
-
-🚧 **In Progress**
-
-Further testing and documentation are needed to determine:
-- Complete register list for both charging and discharging
-- Peak Shaving mode requirements and configuration
-- Any model-specific differences between TREX25 and TREX50
-- Proper state transition logic
-
-## Related Pages
-
-- [Energy Management Basics](Energy-Management-Basics)
-- [TREX10 Energy Management](TREX10-Energy-Management)
-- [TREX25/50 Power Management](TREX25-50-Power-Management)
+When writing registers, the inverse scaling is applied (e.g., index 1 values are multiplied by 10 before writing).
