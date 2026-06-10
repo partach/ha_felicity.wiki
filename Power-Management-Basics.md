@@ -2,137 +2,104 @@
 
 ## Overview
 
-The HA_Felicity integration includes power management to prevent electrical overload by monitoring and controlling the current on all three phases of the electrical system.
+The HA_Felicity integration includes power management to prevent electrical overload by monitoring and controlling the current on all three phases of the electrical system. It extends beyond simple battery power reduction to include flexible load shedding and EV charger current stepping.
 
+## Configuration
 
-## Operating Principle
+| Setting | Range | Default | Description |
+|---|---|---|---|
+| **Safe Power Management** | auto / on / off | auto | `auto`: activates when grid_mode is not `off`. `on`: always active. `off`: disabled. |
+| **Max Amperage Per Phase** | 10-63 A | 16 | Your home's maximum amperage per phase. Set this to match your main breaker rating. |
+| **Power Level** | 1 - max kW (model) | 5 | Target power for normal operation. The upper limit for power restoration. |
 
-### Real-Time Monitoring
+## Response Tiers
 
-The system continuously monitors electrical current across all three phases via TREX inverter registers.
+The system uses a tiered response based on how close the grid current is to the configured maximum:
 
-### Automatic Power Limiting
+| Grid Condition | Response |
+|---|---|
+| **> 95% of max amperage** | Emergency — reduces power by 2 kW immediately |
+| **> 80% of max amperage** | Caution — reduces power by 1 kW |
+| **< 70% of max amperage** | Recovery — restores power by 1 kW (up to Power Level) |
+| **Current = 0** | Jumps immediately to full Power Level |
 
-When any phase exceeds the configured maximum amperage:
-1. System detects the overload condition
-2. Power is automatically reduced in 1 kW steps per cycle
-3. Reduction continues until all phases are within safe limits
-4. Power is gradually restored when demand decreases
+## Load Shedding Priority Chain
 
-## Power Management Algorithm
+When flexible loads are configured, the system uses a three-tier priority chain before reducing battery power:
 
-### Safe State
-- **Condition**: All three phases are below the maximum amperage threshold
-- **Behavior**: System operates at user-configured default power level
-- **Status**: Normal operation
+| Priority | Action | Detail |
+|---|---|---|
+| **1st** | EV charger current step-down | Reduce one current step per cycle (e.g., 25A → 20A → 16A). Configured via the current steps list. |
+| **2nd** | Binary load shedding | Turn off active loads by shed priority — highest number first (3 before 2 before 1). One load per cycle. |
+| **3rd** | Battery power reduction | Reduce charge/discharge power by 1-2 kW. Last resort. |
 
-### Overload Detection
-- **Trigger**: Any single phase exceeds the Max Amperage setting
-- **Response**: Immediate power reduction initiated
+### Why this order?
 
-### Power Reduction
-- **Action**: Power level decreased by 1 kW per cycle
-- **Frequency**: Continues each cycle until safe levels are restored
-- **Protection**: Prevents circuit breaker trips and electrical system damage
+- **EV step-down** is the gentlest intervention — the car still charges, just slower.
+- **Load shedding** removes discretionary loads (boiler, pool pump) before touching the battery.
+- **Battery reduction** is the last resort because it directly impacts the EMS schedule.
 
-### Power Restoration
-- **Condition**: Current demand decreases after scale-back
-- **Action**: Power level increased by 1 kW per cycle
-- **Limit**: Restoration continues until user-configured desired power level is reached
-- **Purpose**: Maximizes system utilization while maintaining safety
+### Recovery
 
-## Configuration Settings
+Recovery works in reverse order:
+1. Battery power restored first (up to Power Level)
+2. Loads turned back on in reverse priority (lowest number first)
+3. EV charger current stepped up
 
-The integration uses two primary settings for power management:
+### EV Boost Protection
 
-### 1. Power Level
-
-**Description**: Maximum charge/discharge power setting for the system
-
-**Function**: 
-- Sets the target power level for normal operation
-- Acts as the upper limit for power restoration
-- Controls how fast energy flows to/from the battery
-
-**Usage**:
-- Used during both charging and discharging operations
-- Reference point for power scaling algorithms
-- Default operating point when no overload is detected
-
-### 2. Max Amperage
-
-**Description**: Maximum allowable current for any single phase
-
-**Function**:
-- Threshold for triggering power reduction
-- Protection limit for electrical installation
-- Prevents overloading individual phases
-
-**Behavior**:
-- Continuously compared against real-time phase currents
-- When exceeded, initiates power reduction cycle
-- Reduction continues until all phases are within tolerance
-
-**Safety**:
-- Prevents electrical system damage
-- Protects against circuit breaker trips
-- Ensures balanced load across phases
+During an active EV Boost (one-press +1h override), the safe power system can still step down the EV charger current to protect the grid, but it will **never fully turn off** the charger. The user explicitly requested urgent charging.
 
 ## Power Scaling Logic
 
 ```
-State: Safe
-├─ All phases < Max Amperage
-├─ Power = User configured level
-└─ Monitor continuously
-
-State: Overload Detected
-├─ Any phase >= Max Amperage
-├─ Trigger: Power reduction
-└─ Transition to: Reducing Power
-
-State: Reducing Power
-├─ Power level -= 1 kW per cycle
-├─ Check: All phases < Max Amperage?
-│   ├─ Yes → Transition to: Safe (Monitoring for restoration)
-│   └─ No → Continue reducing
-└─ Minimum limit check
-
-State: Restoring Power
-├─ Demand decreased
-├─ Power level += 1 kW per cycle
-├─ Check: Power < User configured level?
-│   ├─ Yes → Continue restoring
-│   └─ No → Transition to: Safe (at target level)
-└─ Monitor for new overload
+START (every 10 seconds)
+  │
+  ▼
+Monitor phase currents (3 phases)
+  │
+  ▼
+Any phase > 95% of max? ──yes──▶ Emergency: shed/reduce 2 kW
+  │ no
+  ▼
+Any phase > 80% of max? ──yes──▶ Caution: shed/reduce 1 kW
+  │ no                              Priority: EV step-down → load shed → battery
+  ▼
+All phases < 70% of max?
+  │ no ──▶ Hold current levels
+  │ yes
+  ▼
+Current power < target? ──yes──▶ Restore 1 kW (reverse priority)
+  │ no
+  ▼
+Stable at target power
 ```
 
-## Benefits
+## Example Scenario
 
-### Safety
-- Prevents electrical system overload
-- Automatic protection without manual intervention
-- Works independently for each phase
+**Setup**: 16A max per phase, 5 kW power level, EV charger on load 1 (steps: 6,10,13,16,20A), boiler on load 2 (priority 2), pool pump on load 3 (priority 3).
 
-### Optimization
-- Maximizes available power usage
-- Automatically adapts to changing demand
-- Gradual restoration prevents oscillation
+**Event**: EV charger + oven push Phase 2 to 15A (94% of 16A max).
 
-### Flexibility
-- User-configurable thresholds
-- Works with different electrical installations
-- Compatible with varying load patterns
+| Cycle | Phase 2 | Action | Result |
+|---|---|---|---|
+| 1 | 15A (94%) | > 80% → caution: step EV from 16A to 13A | EV drops ~0.7 kW |
+| 2 | 14A (88%) | > 80% → shed pool pump (priority 3) | Pool off, ~2 kW removed |
+| 3 | 10A (63%) | < 70% → restore pool pump | Pool back on |
+| 4 | 13A (81%) | > 80% → re-shed pool pump | Pool off |
+| (stable) | 10A | Holds until oven turns off | |
+| 5+ | 8A (50%) | < 70% → restore pool, then step EV 13→16A | Full recovery |
+
+## Coordination with Energy Management
+
+Power management operates independently from energy management but coordinates:
+
+- **From Grid mode**: Power reduction affects charging rate
+- **To Grid mode**: Power reduction affects discharge rate
+- **Both mode**: Affects both directions
+- **Off mode**: Power management still active if set to `on`
 
 ## Implementation Details
 
-Implementation varies by inverter model:
-
-- [TREX10 Power Management](TREX10-Power-Management)
-- [TREX25/50 Power Management](TREX25-50-Power-Management)
-
-## Related Pages
-
-- [Energy Management Basics](Energy-Management-Basics)
-- [TREX10 Power Management](TREX10-Power-Management)
-- [TREX25/50 Power Management](TREX25-50-Power-Management)
+- [TREX10 Power Management](TREX10-Power-Management) — Register details for TREX-5/10K
+- [TREX25/50 Power Management](TREX25-50-Power-Management) — Register details for TREX-25/50K
