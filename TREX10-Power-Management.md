@@ -1,187 +1,93 @@
-# TREX10 Power Management
+# TREX-5/10K Power Management
 
-## Overview
+Register-level details for safe power management on TREX-5 and TREX-10K models. For the algorithm overview, see [Power Management Basics](Power-Management-Basics).
 
-Power management on TREX10 inverters is implemented through direct manipulation of the Economic Rule 1 Power register.
+## Grid Current Registers
 
-## Register Control
+The safe power system monitors grid current on all three phases:
 
-The TREX10 uses a single register for power management control:
+| Register | Address | Index | Unit | Description |
+|---|---|---|---|---|
+| `ac_input_current` | 4362 | 1 (/10) | A | Phase 1 (L1) grid current |
+| `ac_input_current_l2` | 4385 | 1 (/10) | A | Phase 2 (L2) grid current |
+| `ac_input_current_l3` | 4389 | 1 (/10) | A | Phase 3 (L3) grid current |
 
-### Eco_rule_1_Power
+Index 1 means the raw register value is divided by 10 to get the actual amperage (e.g., register value 163 = 16.3A). Values are signed.
 
-**Register**: `Eco_rule_1_Power`
+## Response Tiers
 
-**Function**: Controls the maximum power level for charging and discharging operations
+Every 10 seconds, the coordinator reads all three phase currents and compares the highest to `max_amperage_per_phase`:
 
-**Units**: Kilowatts (kW)
+| Condition | Response |
+|---|---|
+| Any phase > 95% of max | Emergency: reduce/shed 2 kW |
+| Any phase > 80% of max | Caution: reduce/shed 1 kW |
+| All phases < 70% of max | Recovery: restore 1 kW |
+| All phase currents = 0 | Jump to full Power Level |
 
-**Range**: Depends on inverter specifications
+## Power Register
 
-## Power Adjustment Algorithm
+When safe power management adjusts the power level, it writes to:
 
-### Decrease Power
+| Register | Address | Unit | Description |
+|---|---|---|---|
+| `econ_rule_1_power` | 8576 | **Watts** | Charge/discharge power limit |
 
-**Trigger**: Any phase current exceeds Max Amperage threshold
+For example, reducing from 5 kW to 3 kW writes `3000` to this register.
 
-**Action**:
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power = Current_Power - 1 kW
-```
+## Load Shedding Priority Chain
 
-**Cycle**: Repeats each monitoring cycle until all phases are within safe limits
+When flexible loads are configured, the system reduces load before touching battery power:
 
-**Behavior**:
-- Immediate response to overload condition
-- Gradual reduction prevents system shock
-- Continues until safe operating condition restored
+| Priority | Action | Register/Method |
+|---|---|---|
+| 1st | EV charger current step-down | Via `number.set_value` or `select.select_option` on the configured current entity |
+| 2nd | Binary load shedding | Via `switch.turn_off` on configured switch entities (highest shed priority first) |
+| 3rd | Battery power reduction | Writes reduced wattage to `econ_rule_1_power` |
 
-### Increase Power
+### EV Current Stepping
 
-**Trigger**: System has scaled back power, and current demand decreases
+The EV charger (load slot 1) uses configurable current steps. Each safe-power cycle reduces by one step:
 
-**Action**:
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power = Current_Power + 1 kW
-```
+**Example steps**: 6, 10, 13, 16, 20, 25A
 
-**Limit**: Continues until power reaches user-configured desired level in integration
+If the charger is at 20A and overcurrent is detected, first cycle drops to 16A, next to 13A, etc. During recovery, steps increase in reverse.
 
-**Cycle**: Repeats each monitoring cycle
+### Binary Load Shedding
 
-**Behavior**:
-- Gradual restoration of full capacity
-- Maximizes system utilization
-- Prevents immediate re-triggering of overload
+Loads 1-3 each have a shed priority (1-3). Higher numbers are shed first:
+- Priority 3 shed before priority 2, priority 2 before priority 1
+- One load is shed per cycle
+- Recovery restores in reverse order (lowest priority number first)
 
-## Implementation Flow
+### EV Boost Protection
 
-```
-┌─────────────────────────────────────┐
-│  Monitor Phase Currents (3 phases) │
-└──────────────┬──────────────────────┘
-               │
-               ▼
-        ┌──────────────┐
-        │ Any phase >  │
-        │ Max Amperage?│
-        └──┬────────┬──┘
-           │        │
-          Yes      No
-           │        │
-           ▼        ▼
-    ┌──────────┐  ┌────────────────────┐
-    │ Decrease │  │ Current Power <    │
-    │ Power    │  │ Desired Power?     │
-    │ -1 kW    │  └──┬─────────────┬───┘
-    └────┬─────┘     │            │
-         │          Yes           No
-         │           │            │
-         │           ▼            │
-         │    ┌──────────┐       │
-         │    │ Increase │       │
-         │    │ Power    │       │
-         │    │ +1 kW    │       │
-         │    └────┬─────┘       │
-         │         │             │
-         └─────────┴─────────────┘
-                   │
-                   ▼
-           ┌──────────────┐
-           │ Update       │
-           │ Eco_rule_1_  │
-           │ Power        │
-           └──────┬───────┘
-                  │
-                  ▼
-           ┌──────────────┐
-           │ Wait for     │
-           │ next cycle   │
-           └──────────────┘
-```
+During an active EV Boost override, safe power can still step down the EV charger current but will never fully turn off the charger. The user explicitly requested urgent charging.
 
-## Example Scenarios
+## Grid Power Register
 
-### Scenario 1: Overload Event
+Used by the anti-conflict guard to detect grid import during discharge:
 
-**Initial State**:
-- Eco_rule_1_Power = 5 kW
-- Phase 1: 12A
-- Phase 2: 18A
-- Phase 3: 22A ⚠️ (exceeds 20A limit)
+| Register | Address | Unit | Description |
+|---|---|---|---|
+| `total_ac_input_power` | 4392 | Watts (signed) | Positive = import, negative = export |
 
-**Cycle 1**:
-```
-Eco_rule_1_Power = 5 kW - 1 kW = 4 kW
-```
+### Anti-Conflict Hysteresis
 
-**Result**: Monitor phase currents in next cycle
+| Import Level | Behavior |
+|---|---|
+| 200-2000W sustained 2+ cycles (~20s) | Suppress discharge |
+| > 2000W | Suppress immediately |
+| After suppression ends | 60-second cooldown before re-evaluation |
 
-**Cycle 2** (if still over limit):
-```
-Eco_rule_1_Power = 4 kW - 1 kW = 3 kW
-```
+## Safe Power Configuration
 
-**Continues** until all phases < 20A
+| Setting | Range | Default | Description |
+|---|---|---|---|
+| `safe_power_management` | auto / on / off | auto | `auto`: active when grid_mode is not off |
+| `max_amperage_per_phase` | 10-63A | 16 | Match to your main breaker rating |
+| `power_level` | 1-5 kW (TREX-5) / 1-10 kW (TREX-10) | 5 | Target power and recovery ceiling |
 
-### Scenario 2: Power Restoration
+## External Change Detection
 
-**Initial State** (after overload resolved):
-- Eco_rule_1_Power = 3 kW (reduced from 5 kW desired)
-- All phases < 20A
-- Desired power: 5 kW
-
-**Cycle 1**:
-```
-Eco_rule_1_Power = 3 kW + 1 kW = 4 kW
-Monitor: All phases still safe? Yes → Continue
-```
-
-**Cycle 2**:
-```
-Eco_rule_1_Power = 4 kW + 1 kW = 5 kW
-Monitor: Reached desired power → Stop increasing
-```
-
-## Advantages
-
-### Simplicity
-- Single register control
-- Direct power adjustment
-- Straightforward implementation
-
-### Responsiveness
-- 1 kW steps provide good granularity
-- Quick response to changing conditions
-- Smooth power transitions
-
-### Reliability
-- Well-tested approach
-- Clear cause-and-effect relationship
-- Predictable behavior
-
-## Integration Considerations
-
-### Coordination with Energy Management
-
-Power management operates independently but must coordinate with energy management modes:
-
-- **From_Grid Mode**: Power reduction affects charging rate
-- **To_Grid Mode**: Power reduction affects discharge rate
-- **Off Mode**: Power management still active for safety
-
-### User Configuration
-
-Users should set:
-1. **Desired Power Level**: Target for normal operation
-2. **Max Amperage**: Overload threshold per phase
-
-The integration handles all register updates automatically.
-
-## Related Pages
-
-- [Power Management Basics](Power-Management-Basics)
-- [TREX10 Energy Management](TREX10-Energy-Management)
-- [TREX25/50 Power Management](TREX25-50-Power-Management)
+The coordinator detects when the user adjusts power via the inverter's own app or panel. If the register value differs from the last value the integration wrote, it updates its internal tracking to prevent fighting with the user's manual adjustment.
