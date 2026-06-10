@@ -1,191 +1,110 @@
-# TREX25/50 Power Management
+# TREX-25/50K Power Management
 
-## Overview
+Register-level details for safe power management on TREX-25K and TREX-50K models. For the algorithm overview, see [Power Management Basics](Power-Management-Basics).
 
-Power management on TREX25 and TREX50 inverters requires different register handling compared to TREX10.
+## Grid Current Registers
 
-⚠️ **Status**: Implementation details are still being determined. Initial testing suggests Economic Rule 1 Power register may not have the expected effect.
+The safe power system monitors grid current via CT (current transformer) sensors on all three phases:
 
-## Known Issues
+| Register | Address | Index | Unit | Description |
+|---|---|---|---|---|
+| `phase_a_ct_current` | 4441 | 8 (signed, /10) | A | Phase A grid current |
+| `phase_b_ct_current` | 4442 | 8 (signed, /10) | A | Phase B grid current |
+| `phase_c_ct_current` | 4443 | 8 (signed, /10) | A | Phase C grid current |
 
-### Economic Rule 1 Ineffectiveness
+Index 8 means the raw register value is a signed integer divided by 10 to get the actual amperage (e.g., register value 163 = 16.3A). Negative values indicate export (current flowing to grid).
 
-The standard `Eco_rule_1_Power` register approach used in TREX10 appears to have no effect on TREX25/50 models:
+### Difference from TREX-5/10K
 
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power level ± 1kW per cycle → No observable effect?
-```
+The TREX-5/10K uses `ac_input_current` registers at different addresses (4362, 4385, 4389) with index 1. The TREX-25/50K uses dedicated CT current registers at consecutive addresses (4441-4443) with index 8 (signed).
 
-### Proposed Alternative: Peak Shaving
+## Response Tiers
 
-Initial investigation suggests power management may need to use Peak Shaving registers instead:
+The same algorithm applies across all models. Every 10 seconds, the highest phase current is compared to `max_amperage_per_phase`:
 
-```'
-On state change the integration writes the following register:
-Peak shaving power level ± 1kW per cycle?
-```
+| Condition | Response |
+|---|---|
+| Any phase > 95% of max | Emergency: reduce/shed 2 kW |
+| Any phase > 80% of max | Caution: reduce/shed 1 kW |
+| All phases < 70% of max | Recovery: restore 1 kW |
+| All phase currents = 0 | Jump to full Power Level |
 
-However, this requires confirmation and testing.
+## Power Register
 
-## Proposed Implementation
+When safe power management adjusts the power level, it writes to:
 
-### Decrease Power
+| Register | Address | Unit | Description |
+|---|---|---|---|
+| `econ_rule_1_power` | 8719 | **kW** | Charge/discharge power limit |
 
-**Trigger**: Any phase current exceeds Max Amperage threshold
+The coordinator divides the internal watt value by 1000 before writing. For example, reducing from 5 kW to 3 kW writes `3` to this register (not 3000).
 
-**Proposed Actions** (requires testing):
+## Load Shedding Priority Chain
 
-**Option 1** - Economic Rule (may not work):
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power = Current_Power - 1 kW
-```
+When flexible loads are configured, the system reduces load before touching battery power:
 
-**Option 2** - Peak Shaving (to be tested):
-```
-On state change the integration writes the following register:
-Peak_shaving_power = Current_Power - 1 kW
-```
+| Priority | Action | Method |
+|---|---|---|
+| 1st | EV charger current step-down | Via `number.set_value` or `select.select_option` on the configured current entity |
+| 2nd | Binary load shedding | Via `switch.turn_off` on configured switch entities (highest shed priority first) |
+| 3rd | Battery power reduction | Writes reduced kW value to `econ_rule_1_power` |
 
-**Option 3** - Both registers (to be tested):
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power = Current_Power - 1 kW
-Peak_shaving_power = Current_Power - 1 kW
-```
+### EV Current Stepping
 
-### Increase Power
+The EV charger (load slot 1) uses configurable current steps. Each safe-power cycle reduces by one step:
 
-**Trigger**: System has scaled back power, and current demand decreases
+**Example steps**: 6, 10, 13, 16, 20, 25A
 
-**Proposed Actions** (requires testing):
+If the charger is at 20A and overcurrent is detected, first cycle drops to 16A, next to 13A, etc. During recovery, steps increase in reverse.
 
-**Option 1** - Economic Rule (may not work):
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power = Current_Power + 1 kW
-```
+### Binary Load Shedding
 
-**Option 2** - Peak Shaving (to be tested):
-```
-On state change the integration writes the following register:
-Peak_shaving_power = Current_Power + 1 kW
-```
+Loads 1-3 each have a shed priority (1-3). Higher numbers are shed first:
+- Priority 3 shed before priority 2, priority 2 before priority 1
+- One load is shed per cycle
+- Recovery restores in reverse order (lowest priority number first)
 
-**Option 3** - Both registers (to be tested):
-```
-On state change the integration writes the following register:
-Eco_rule_1_Power = Current_Power + 1 kW
-Peak_shaving_power = Current_Power + 1 kW
-```
+### EV Boost Protection
 
-**Limit**: Continue until level reaches user-configured desired level in integration
+During an active EV Boost override, safe power can still step down the EV charger current but will never fully turn off the charger.
 
-## Open Questions
+## Grid Power Register
 
-### Register Functionality
+Used by the anti-conflict guard to detect grid import during discharge:
 
-1. **Economic Rule Power Register**
-   - Does `Eco_rule_1_Power` have any effect on TREX25/50?
-   - If not, what is its actual function on these models?
-   - Is it model-specific or firmware-specific?
+| Register | Address | Unit | Description |
+|---|---|---|---|
+| `total_grid_power` | 4500 | kW (×10 scaling) | Primary grid power reading |
 
-2. **Peak Shaving**
-   - Is Peak Shaving the correct approach for power management?
-   - What is the exact register name/address for peak shaving power?
-   - Does Peak Shaving need to be enabled separately?
-   - Can it work in conjunction with Economic Rules?
+The integration multiplies by 1000 to convert to watts for internal comparisons. Falls back to summing per-phase CT active power registers if the total register is unavailable.
 
-3. **Mode Dependencies**
-   - Does power management register choice depend on:
-     - Current energy management mode (From_Grid/To_Grid/Off)?
-     - Peak Shaving enable state?
-     - Operating Mode setting?
+### Anti-Conflict Hysteresis
 
-### Charging vs Discharging
+| Import Level | Behavior |
+|---|---|
+| 200-2000W sustained 2+ cycles (~20s) | Suppress discharge |
+| > 2000W | Suppress immediately |
+| After suppression ends | 60-second cooldown before re-evaluation |
 
-Different registers may be needed for different operations:
+## Peak Shaving Interaction
 
-**Questions**:
-- Are separate registers used for charging and discharging power limits?
-- Does the register choice change based on current power flow direction?
-- Are there asymmetric power limits (different max charge vs discharge)?
+The TREX-25/50K has peak shaving registers that interact with safe power:
 
-### Register Discovery
+| Register | Address | Description |
+|---|---|---|
+| `grid_peak_shaving_enable` | 8520 | Enabled during charge and idle, disabled during discharge |
+| `grid_peak_shaving_power` | 8521 | Set to 0 during discharge and idle |
 
-**Required Actions**:
-1. Map all available power-related registers on TREX25/50
-2. Test each register's effect on actual power flow
-3. Document dependencies between registers
-4. Identify mode-specific register behavior
+During state transitions, peak shaving is disabled when discharging (it interferes with grid selling). Safe power management adjusts `econ_rule_1_power` regardless of peak shaving state.
 
-## Testing Plan
+## Safe Power Configuration
 
-To determine the correct implementation:
+| Setting | Range | Default | Description |
+|---|---|---|---|
+| `safe_power_management` | auto / on / off | auto | `auto`: active when grid_mode is not off |
+| `max_amperage_per_phase` | 10-63A | 16 | Match to your main breaker rating |
+| `power_level` | 1-25 kW (TREX-25) / 1-50 kW (TREX-50) | 5 | Target power and recovery ceiling |
 
-### Phase 1: Register Identification
-1. List all power-related registers in TREX25/50
-2. Document register addresses and data types
-3. Map register names to MODBUS addresses
+## External Change Detection
 
-### Phase 2: Functional Testing
-1. Test `Eco_rule_1_Power` register changes:
-   - During charging
-   - During discharging
-   - With different operating modes
-2. Test Peak Shaving registers:
-   - Identify correct register name/address
-   - Test power limit changes
-   - Verify effect on actual power flow
-3. Test combined approaches:
-   - Both registers updated simultaneously
-   - Different combinations of register settings
-
-### Phase 3: State Testing
-1. Test with different energy management modes:
-   - Off mode
-   - From_Grid mode
-   - To_Grid mode
-2. Test with different operating modes
-3. Test with Peak Shaving enabled/disabled
-
-### Phase 4: Validation
-1. Verify power reduction actually occurs
-2. Verify power restoration works correctly
-3. Verify phase current monitoring accuracy
-4. Test edge cases and transitions
-
-## Temporary Implementation
-
-Until the correct registers are identified:
-
-**Option A**: Disable power management for TREX25/50
-- Safe but loses functionality
-- Users must manually prevent overload
-
-**Option B**: Attempt Economic Rule approach
-- May have no effect
-- Document ineffectiveness
-- Prepare users for limited functionality
-
-**Option C**: Hybrid approach
-- Use Economic Rule + Peak Shaving
-- Monitor for effectiveness
-- Adjust based on results
-
-## Related Pages
-
-- [Power Management Basics](Power-Management-Basics)
-- [TREX10 Power Management](TREX10-Power-Management)
-- [TREX25/50 Energy Management](TREX25-50-Energy-Management)
-
-## Contribution
-
-If you have experience with TREX25/50 power management registers, please contribute:
-- Register names and addresses
-- Successful configurations
-- Test results
-- Implementation examples
-
-This documentation will be updated as testing progresses.
+The coordinator detects when the user adjusts power via the inverter's own app or panel. If the register value differs from the last value the integration wrote, it updates its internal tracking to prevent fighting with the user's manual adjustment.
