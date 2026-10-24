@@ -26,6 +26,6 @@ There you can enter a default password (it is strongly recommended your change t
 Default password can be any at start (see official website).
 
 ## first settings page
-
+<img src="https://github.com/partach/ha_felicity/blob/main/pictures/waveshare_1.png" width="600" style="vertical-align: middle; margin: 0 10px;"/>
 
 
