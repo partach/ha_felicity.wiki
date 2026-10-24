@@ -27,5 +27,17 @@ Default password can be any at start (see official website).
 
 ## first settings page
 <img src="https://github.com/partach/ha_felicity/blob/main/pictures/waveshare_1.png" width="600" style="vertical-align: middle; margin: 0 10px;"/>
+1: Your IP address by DHCP (If you want to change set to static and chose your own within the subnet.
+2: Port number. This can be any port you like. Standard often used is 502 but can also be 9000 or whatever you like (HA needs this port number in the Felicity settings to communicate with the inverter)
+3: Work Mode: TCP Server
+4: Subnet mask: if DHCP is enabled leave as is.
+5: Gateway: your internet gateway address (if DHCP enabled leave as is). Else mostly the address of your router
+6: Serial settings of the Modbus target: Baud rate is for TREX mostly 2400 baud and for IVGM mostly 9600. The others is 8,N,1,N (default for many applications)
+7: No-Data-Restart: Enable
+8: No Data Restart Time: Not sure if it matters much but 100 works
+9: Reconnect time: I use 12 seconds, it works
+10: Protocol: THIS MUST BE Modbus TCP To RTU
+11: Instruction Time out: Not sure but 224 works
+12: Enable multi-host: Yes (this is for the TCP part so that multiple clients can read the modbus data at the same time)
 
-
+## Vircom
